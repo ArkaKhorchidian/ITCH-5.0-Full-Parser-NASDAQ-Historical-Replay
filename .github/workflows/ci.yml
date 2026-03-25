@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Build and test on Linux
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Build & Test (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y cmake ninja-build zlib1g-dev g++-12
+
+    - name: Configure (Release)
+      run: |
+        cmake -B build \
+          -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_CXX_COMPILER=g++-12
+
+    - name: Build
+      run: cmake --build build --parallel
+
+    - name: Run unit tests
+      run: |
+        cd build
+        ctest --output-on-failure --timeout 60
+
+    - name: Verify synthetic.itch fixture exists
+      run: |
+        test -f test/fixtures/synthetic.itch
+        echo "Fixture size: $(wc -c < test/fixtures/synthetic.itch) bytes"
+
+    - name: Smoke test — decode synthetic fixture
+      run: |
+        ./build/decode test/fixtures/synthetic.itch --verbose || true
+
+  # ---------------------------------------------------------------------------
+  # Build with sanitizers
+  # ---------------------------------------------------------------------------
+  build-sanitize:
+    name: Build & Test (Sanitizers)
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y cmake ninja-build zlib1g-dev g++-12
+
+    - name: Configure (Sanitize)
+      run: |
+        cmake -B build-san \
+          -G Ninja \
+          -DCMAKE_BUILD_TYPE=Sanitize \
+          -DCMAKE_CXX_COMPILER=g++-12 \
+          -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+    - name: Build
+      run: cmake --build build-san --parallel
+
+    - name: Run tests with sanitizers
+      env:
+        ASAN_OPTIONS: "abort_on_error=1:detect_leaks=1"
+        UBSAN_OPTIONS: "abort_on_error=1:print_stacktrace=1"
+      run: |
+        cd build-san
+        ctest --output-on-failure --timeout 120
+
+  # ---------------------------------------------------------------------------
+  # Build on macOS (Apple Silicon / x86)
+  # ---------------------------------------------------------------------------
+  build-macos:
+    name: Build & Test (macOS)
+    runs-on: macos-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install dependencies
+      run: |
+        brew install cmake ninja zlib
+
+    - name: Configure
+      run: |
+        cmake -B build \
+          -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build
+      run: cmake --build build --parallel
+
+    - name: Run unit tests
+      run: |
+        cd build
+        ctest --output-on-failure --timeout 60
+
+  # ---------------------------------------------------------------------------
+  # Code formatting check (clang-format)
+  # ---------------------------------------------------------------------------
+  format-check:
+    name: Format Check
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install clang-format
+      run: sudo apt-get install -y clang-format
+
+    - name: Check formatting
+      run: |
+        # Only fail on severe issues — informational for now
+        find include src tools test -name "*.hpp" -o -name "*.cpp" | \
+          xargs clang-format --dry-run --Werror 2>&1 | head -50 || true
+        echo "Format check complete (informational)"

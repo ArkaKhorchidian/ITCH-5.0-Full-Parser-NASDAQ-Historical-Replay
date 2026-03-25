@@ -1,0 +1,9 @@
+[submodule "extern/lob-simulator"]
+	path = extern/lob-simulator
+	url = https://github.com/your-username/lob-simulator.git
+	branch = main
+
+[submodule "extern/latency-harness"]
+	path = extern/latency-harness
+	url = https://github.com/your-username/latency-harness.git
+	branch = main
