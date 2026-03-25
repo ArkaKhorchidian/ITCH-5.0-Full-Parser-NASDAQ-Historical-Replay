@@ -20,11 +20,17 @@ Makefile
 *.dll
 
 # Binaries (tools are rebuilt from source)
-replay
-decode
-book_snapshot
-stats
-gen_synthetic
+# Use /name to anchor to root so these don't match src/ subdirectories
+/replay
+/decode
+/book_snapshot
+/stats
+/gen_synthetic
+build/replay
+build/decode
+build/book_snapshot
+build/stats
+build/gen_synthetic
 
 # ITCH data files — too large for git (5-12 GB each)
 *.itch
