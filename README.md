@@ -1,5 +1,7 @@
 # ITCH 5.0 Parser & NASDAQ Historical Replay
 
+> **Want this from Python?** [`fastitch`](https://github.com/ArkaKhorchidian/fastitch) is the pip-installable companion: `pip install fastitch`, then one line gets you any message type as a Polars/pandas DataFrame, plus order-book snapshots.
+
 **This repository uses real, publicly available NASDAQ historical data.** The order book reconstruction, spread analytics, and microstructure measures are computed from actual NASDAQ exchange feed data, not simulations. A spread curve generated from 300 million production ITCH messages is fundamentally different from anything produced by a synthetic order book model.
 
 ---
