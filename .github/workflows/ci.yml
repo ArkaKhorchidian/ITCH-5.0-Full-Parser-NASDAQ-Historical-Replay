@@ -37,9 +37,15 @@ jobs:
         cd build
         ctest --output-on-failure --timeout 60
 
+    # synthetic.itch is not committed (*.itch is gitignored), so build it
+    # from the generator that CMake just compiled.
+    - name: Generate synthetic.itch fixture
+      run: |
+        ./build/gen_synthetic > test/fixtures/synthetic.itch
+
     - name: Verify synthetic.itch fixture exists
       run: |
-        test -f test/fixtures/synthetic.itch
+        test -s test/fixtures/synthetic.itch
         echo "Fixture size: $(wc -c < test/fixtures/synthetic.itch) bytes"
 
     - name: Smoke test — decode synthetic fixture
