@@ -18,6 +18,7 @@
 #include <chrono>
 #include <iostream>
 #include <cstring>
+#include <algorithm>
 
 namespace itch {
 namespace replay {
@@ -131,14 +132,23 @@ void ReplayEngine::process_packet(const uint8_t* data, size_t len,
     ParsedHeader hdr;
     if (!parse_header(data, len, hdr)) return;
 
-    // Gap detection
+    // Gap / duplicate detection. Messages whose sequence numbers were
+    // already processed (retransmissions, A/B feed merges) are skipped, and
+    // the expected sequence number never moves backwards.
+    uint64_t skip = 0;
     if (stats.total_packets > 0) {
         uint64_t gap = detect_gap(expected_seq_, hdr);
         if (gap > 0) {
             ++stats.gap_count;
         }
+        if (hdr.message_count > 0 && hdr.sequence_number < expected_seq_) {
+            skip = std::min<uint64_t>(expected_seq_ - hdr.sequence_number,
+                                      hdr.message_count);
+        }
     }
-    expected_seq_ = next_sequence(hdr);
+    if (stats.total_packets == 0 || next_sequence(hdr) > expected_seq_) {
+        expected_seq_ = next_sequence(hdr);
+    }
 
     // Heartbeat
     if (hdr.message_count == 0) {
@@ -154,6 +164,11 @@ void ReplayEngine::process_packet(const uint8_t* data, size_t len,
     while (it.has_next()) {
         auto [msg_data, msg_len] = it.next();
         if (!msg_data) break;
+        if (skip > 0) {
+            --skip;
+            ++stats.duplicate_messages;
+            continue;
+        }
         parser_.parse_message(msg_data, msg_len);
         ++stats.total_messages;
     }
