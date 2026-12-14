@@ -112,6 +112,14 @@ Config parse_args(int argc, char* argv[]) {
 int main(int argc, char* argv[]) {
     Config cfg = parse_args(argc, argv);
 
+    // Spread/depth/trade/microstructure analytics describe one order book;
+    // they are only meaningful for a single symbol.
+    if (cfg.symbol.empty() &&
+        (cfg.spread_out || cfg.depth_out || cfg.trades_out || cfg.micro_out)) {
+        std::cerr << "Error: --spread, --depth, --trades and --micro require --symbol\n";
+        return 1;
+    }
+
     if (cfg.verbose) {
         std::cout << "ITCH 5.0 Replay Engine\n"
                   << "File: " << cfg.itch_file << "\n";
@@ -125,7 +133,7 @@ int main(int argc, char* argv[]) {
     // -----------------------------------------------------------------------
     std::string sym = cfg.symbol.empty() ? "ALL" : cfg.symbol;
 
-    BookBuilder         book(sym);
+    BookBuilder         symbol_book(sym);
     SpreadTracker       spread(sym, 1'000'000'000ULL);
     DepthTracker        depth(sym, cfg.depth_interval_s * 1'000'000'000ULL);
     TradeStats          trade_stats(sym);
@@ -142,12 +150,27 @@ int main(int argc, char* argv[]) {
         engine.add_symbol_filter(cfg.symbol);
     }
 
+    // Without --symbol every stock is replayed, each into its own book keyed
+    // by stock locate. (Feeding all symbols into one book crossed it as soon
+    // as two unrelated stocks' prices overlapped, aborting the replay.)
+    std::unordered_map<uint16_t, BookBuilder> all_books;
+    auto book_for = [&](uint16_t locate) -> BookBuilder& {
+        if (!cfg.symbol.empty()) return symbol_book;
+        auto it = all_books.find(locate);
+        if (it == all_books.end()) {
+            it = all_books.emplace(locate, BookBuilder(std::string(
+                     engine.symbol_dir().symbol(locate)))).first;
+        }
+        return it->second;
+    };
+
     // Add order → book
     engine.on_add_order([&](const ParsedAddOrder& msg) {
         if (!cfg.symbol.empty() && msg.stock_locate != 0) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
         book.on_add_order(msg);
         order_flow.on_add_order(msg);
     });
@@ -157,6 +180,7 @@ int main(int argc, char* argv[]) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
         book.on_add_order_mpid(msg);
         order_flow.on_add_order_mpid(msg);
     });
@@ -167,6 +191,7 @@ int main(int argc, char* argv[]) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
 
         int64_t mid_before = book.mid_price_x2();
         const auto* order  = book.find_order(msg.order_ref_number);
@@ -209,6 +234,7 @@ int main(int argc, char* argv[]) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
 
         const auto* order = book.find_order(msg.order_ref_number);
         char side = order ? order->side : '?';
@@ -239,6 +265,7 @@ int main(int argc, char* argv[]) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
         book.on_order_cancel(msg);
         order_flow.on_order_cancel(msg);
     });
@@ -248,6 +275,7 @@ int main(int argc, char* argv[]) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
         book.on_order_delete(msg);
         order_flow.on_order_delete(msg);
     });
@@ -257,15 +285,16 @@ int main(int argc, char* argv[]) {
             auto sv = engine.symbol_dir().symbol(msg.stock_locate);
             if (sv != cfg.symbol) return;
         }
+        BookBuilder& book = book_for(msg.stock_locate);
         book.on_order_replace(msg);
         order_flow.on_order_replace(msg);
     });
 
     // Periodic spread + depth ticks
     engine.on_system_event([&](const ParsedSystemEvent& msg) {
-        if (book.has_two_sided_quote()) {
-            spread.update(msg.timestamp_ns, book.best_bid(), book.best_ask(), false);
-            depth.update(msg.timestamp_ns, book);
+        if (symbol_book.has_two_sided_quote()) {
+            spread.update(msg.timestamp_ns, symbol_book.best_bid(), symbol_book.best_ask(), false);
+            depth.update(msg.timestamp_ns, symbol_book);
         }
     });
 
@@ -287,8 +316,26 @@ int main(int argc, char* argv[]) {
     order_flow.finalize();
 
     // Finalize microstructure
-    micro.set_order_volumes(book.total_order_volume(),
-                            book.total_executed_volume());
+    micro.set_order_volumes(symbol_book.total_order_volume(),
+                            symbol_book.total_executed_volume());
+
+    // Book statistics: the focus symbol's book, or the sum over all books.
+    struct { uint64_t orders = 0, adds = 0, execs = 0, cancels = 0, deletes = 0,
+             replaces = 0, errors = 0, order_vol = 0, exec_vol = 0; } totals;
+    auto accumulate = [&totals](const BookBuilder& b) {
+        totals.orders   += b.order_count();   totals.adds     += b.add_count();
+        totals.execs    += b.execute_count(); totals.cancels  += b.cancel_count();
+        totals.deletes  += b.delete_count();  totals.replaces += b.replace_count();
+        totals.errors   += b.error_count();
+        totals.order_vol += b.total_order_volume();
+        totals.exec_vol  += b.total_executed_volume();
+    };
+    if (cfg.symbol.empty()) {
+        for (const auto& [loc, b] : all_books) accumulate(b);
+    } else {
+        accumulate(symbol_book);
+    }
+    double toi = totals.order_vol ? static_cast<double>(totals.exec_vol) / totals.order_vol : 0.0;
     auto micro_metrics = micro.compute();
 
     // -----------------------------------------------------------------------
@@ -306,24 +353,27 @@ int main(int argc, char* argv[]) {
                   << "  I/O rate:     " << stats.throughput_mbps  << " MB/sec\n"
                   << "  Gaps:         " << stats.gap_count        << "\n"
                   << "\n=== Book: " << sym << " ===\n"
-                  << "  Orders tracked: " << book.order_count()      << "\n"
-                  << "  Adds:           " << book.add_count()        << "\n"
-                  << "  Executions:     " << book.execute_count()    << "\n"
-                  << "  Cancels:        " << book.cancel_count()     << "\n"
-                  << "  Deletes:        " << book.delete_count()     << "\n"
-                  << "  Replaces:       " << book.replace_count()    << "\n"
-                  << "  Errors:         " << book.error_count()      << "\n"
+                  << "  Orders tracked: " << totals.orders   << "\n"
+                  << "  Adds:           " << totals.adds     << "\n"
+                  << "  Executions:     " << totals.execs    << "\n"
+                  << "  Cancels:        " << totals.cancels  << "\n"
+                  << "  Deletes:        " << totals.deletes  << "\n"
+                  << "  Replaces:       " << totals.replaces << "\n"
+                  << "  Errors:         " << totals.errors   << "\n"
                   << "  TOI:            " << std::setprecision(4)
-                                          << book.toi_ratio() * 100 << "%\n"
-                  << "\n=== Microstructure ===\n"
-                  << micro_metrics.summary()
-                  << std::flush;
+                                          << toi * 100 << "%\n";
+        if (!cfg.symbol.empty()) {
+            std::cout << "\n=== Microstructure ===\n" << micro_metrics.summary();
+        } else {
+            std::cout << "  Symbols:        " << all_books.size() << "\n";
+        }
+        std::cout << std::flush;
 
         // Print current book state
-        if (book.has_two_sided_quote()) {
+        if (symbol_book.has_two_sided_quote()) {
             std::cout << "\n=== Current Book State ===\n";
-            auto bs = book::BookSnapshot::capture(book, 0, 5);
-            bs.print(std::cout, 5);
+            auto snap = book::BookSnapshot::capture(symbol_book, 0, 5);
+            snap.print(std::cout, 5);
         }
     }
 
