@@ -14,6 +14,7 @@
 
 #include "replay/file_reader.hpp"
 #include "itch/moldudp64.hpp"
+#include "itch/protocol.hpp"
 
 #include <cstring>
 #include <cassert>
@@ -152,6 +153,65 @@ bool PacketReader::ensure(size_t n) {
         buf_end_ += static_cast<size_t>(r);
     }
     return true;
+}
+
+namespace {
+
+// Spec length of each ITCH 5.0 message type (0 = unknown type).
+size_t itch_message_length(uint8_t type) noexcept {
+    switch (type) {
+        case 'S': return sizeof(SystemEventMessage);
+        case 'R': return sizeof(StockDirectoryMessage);
+        case 'H': return sizeof(StockTradingActionMessage);
+        case 'Y': return sizeof(RegSHORestrictionMessage);
+        case 'L': return sizeof(MarketParticipantPositionMessage);
+        case 'V': return sizeof(MWCBDeclineLevelMessage);
+        case 'W': return sizeof(MWCBStatusMessage);
+        case 'K': return sizeof(IPOQuotingPeriodUpdateMessage);
+        case 'J': return sizeof(LULDAuctionCollarMessage);
+        case 'h': return sizeof(OperationalHaltMessage);
+        case 'A': return sizeof(AddOrderMessage);
+        case 'F': return sizeof(AddOrderMPIDMessage);
+        case 'E': return sizeof(OrderExecutedMessage);
+        case 'C': return sizeof(OrderExecutedWithPriceMessage);
+        case 'X': return sizeof(OrderCancelMessage);
+        case 'D': return sizeof(OrderDeleteMessage);
+        case 'U': return sizeof(OrderReplaceMessage);
+        case 'P': return sizeof(TradeMessage);
+        case 'Q': return sizeof(CrossTradeMessage);
+        case 'B': return sizeof(BrokenTradeMessage);
+        case 'I': return sizeof(NOIIMessage);
+        case 'N': return sizeof(RPIIMessage);
+        case 'O': return sizeof(DirectListingWithCapitalRaiseMessage);
+        default:  return 0;
+    }
+}
+
+} // namespace
+
+PacketReader::Format PacketReader::detect_format() {
+    ensure(3);  // may hit EOF on tiny files; decide on whatever is buffered
+    if (available() < 3) return Format::MoldUDP64;
+    const uint8_t* p = buf_.data() + buf_start_;
+    const size_t len = (static_cast<size_t>(p[0]) << 8) | p[1];
+    const size_t expected = itch_message_length(p[2]);
+    return (expected != 0 && len == expected) ? Format::BinaryFile
+                                              : Format::MoldUDP64;
+}
+
+uint64_t PacketReader::read_messages(
+        std::function<void(const uint8_t*, uint16_t)> callback) {
+    uint64_t count = 0;
+    while (ensure(moldudp64::MSG_LEN_PREFIX)) {
+        const uint8_t* p = buf_.data() + buf_start_;
+        const uint16_t len = static_cast<uint16_t>((p[0] << 8) | p[1]);
+        if (!ensure(moldudp64::MSG_LEN_PREFIX + len)) break;  // truncated tail
+        p = buf_.data() + buf_start_;                          // ensure() may compact
+        callback(p + moldudp64::MSG_LEN_PREFIX, len);
+        consume(moldudp64::MSG_LEN_PREFIX + len);
+        ++count;
+    }
+    return count;
 }
 
 uint64_t PacketReader::read_all(std::function<void(const uint8_t*, size_t)> callback) {

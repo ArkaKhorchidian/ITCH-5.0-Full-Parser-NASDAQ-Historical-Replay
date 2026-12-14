@@ -254,3 +254,100 @@ int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }
+
+// ---------------------------------------------------------------------------
+// Replay of NASDAQ historical files (BinaryFILE format)
+//
+// The files published at emi.nasdaq.com (e.g. 01302019.NASDAQ_ITCH50.gz) are
+// NOT MoldUDP64 captures: they are a plain sequence of
+//   [2-byte big-endian length][ITCH message]
+// records with no 20-byte packet headers. ReplayEngine must decode them.
+// ---------------------------------------------------------------------------
+#include "replay/replay_engine.hpp"
+#include <cstdio>
+#include <unistd.h>
+
+namespace {
+
+void append_be(std::vector<uint8_t>& v, uint64_t x, int n) {
+    for (int i = n - 1; i >= 0; --i) v.push_back(static_cast<uint8_t>(x >> (8 * i)));
+}
+
+std::vector<uint8_t> msg_system_event(char code) {
+    std::vector<uint8_t> m(12, 0);
+    m[0] = 'S'; m[11] = static_cast<uint8_t>(code);
+    return m;
+}
+
+std::vector<uint8_t> msg_add_order(uint64_t ref, char side, uint32_t shares, uint32_t px) {
+    std::vector<uint8_t> m;
+    m.push_back('A');
+    append_be(m, 1, 2); append_be(m, 0, 2); append_be(m, 34200000000000ULL, 6);
+    append_be(m, ref, 8);
+    m.push_back(static_cast<uint8_t>(side));
+    append_be(m, shares, 4);
+    for (char c : std::string("AAPL    ")) m.push_back(static_cast<uint8_t>(c));
+    append_be(m, px, 4);
+    return m;
+}
+
+std::string write_temp(const std::vector<uint8_t>& bytes, const char* tag) {
+    std::string path = std::string("/tmp/itch_") + tag + "_" + std::to_string(getpid()) + ".itch";
+    FILE* f = std::fopen(path.c_str(), "wb");
+    std::fwrite(bytes.data(), 1, bytes.size(), f);
+    std::fclose(f);
+    return path;
+}
+
+} // namespace
+
+TEST(ReplayFormatTest, NasdaqBinaryFileIsDecoded) {
+    std::vector<std::vector<uint8_t>> msgs = {
+        msg_system_event('O'),
+        msg_add_order(1, 'B', 100, 1500000),
+        msg_add_order(2, 'S', 200, 1500100),
+        msg_system_event('C'),
+    };
+    std::vector<uint8_t> file;
+    for (const auto& m : msgs) {
+        append_be(file, m.size(), 2);
+        file.insert(file.end(), m.begin(), m.end());
+    }
+    std::string path = write_temp(file, "binaryfile");
+
+    itch::replay::ReplayEngine engine;
+    std::vector<uint64_t> refs;
+    std::vector<char> events;
+    engine.on_add_order([&](const itch::ParsedAddOrder& m) { refs.push_back(m.order_ref_number); });
+    engine.on_system_event([&](const itch::ParsedSystemEvent& m) { events.push_back(m.event_code); });
+    auto stats = engine.replay(path);
+    std::remove(path.c_str());
+
+    EXPECT_EQ(stats.total_messages, 4u);
+    EXPECT_EQ(stats.parse_stats.add_orders, 2u);
+    EXPECT_EQ(refs, (std::vector<uint64_t>{1, 2}));
+    EXPECT_EQ(events, (std::vector<char>{'O', 'C'}));
+    EXPECT_EQ(stats.gap_count, 0u);
+}
+
+// The MoldUDP64-framed layout (as written by gen_synthetic) must keep working.
+TEST(ReplayFormatTest, MoldUdp64FileStillDecoded) {
+    std::vector<uint8_t> file;
+    auto add_pkt = [&](uint64_t seq, const std::vector<uint8_t>& m) {
+        auto pkt = build_packet("SYNTHETIC ", seq, {m});
+        file.insert(file.end(), pkt.begin(), pkt.end());
+    };
+    add_pkt(1, msg_system_event('O'));
+    add_pkt(2, msg_add_order(7, 'B', 100, 1500000));
+    std::string path = write_temp(file, "mold");
+
+    itch::replay::ReplayEngine engine;
+    uint64_t adds = 0;
+    engine.on_add_order([&](const itch::ParsedAddOrder&) { ++adds; });
+    auto stats = engine.replay(path);
+    std::remove(path.c_str());
+
+    EXPECT_EQ(stats.total_packets, 2u);
+    EXPECT_EQ(stats.total_messages, 2u);
+    EXPECT_EQ(adds, 1u);
+}
