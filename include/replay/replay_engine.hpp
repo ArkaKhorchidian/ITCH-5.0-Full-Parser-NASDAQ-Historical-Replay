@@ -44,6 +44,7 @@ struct ReplayStats {
     double   throughput_mps   = 0.0;  // Million messages per second
     double   throughput_mbps  = 0.0;  // Megabytes per second (I/O)
     uint64_t gap_count        = 0;    // MoldUDP64 sequence gaps detected
+    uint64_t duplicate_messages = 0;  // Already-seen sequence numbers skipped
     ParseStats parse_stats;           // Per-type message counts
 };
 

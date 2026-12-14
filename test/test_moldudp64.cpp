@@ -11,9 +11,13 @@
 
 #include <gtest/gtest.h>
 #include "itch/moldudp64.hpp"
+#include "replay/replay_engine.hpp"
 
 #include <cstring>
 #include <vector>
+#include <cstdio>
+#include <string>
+#include <unistd.h>
 
 using namespace itch::moldudp64;
 
@@ -213,6 +217,56 @@ TEST(MoldUDP64Test, NextSequence_Heartbeat) {
     hdr.message_count   = 0;  // Heartbeat doesn't advance sequence
 
     EXPECT_EQ(next_sequence(hdr), 50ULL);
+}
+
+// ---------------------------------------------------------------------------
+// Test: Replay skips duplicate / retransmitted MoldUDP64 packets
+//
+// Captures merged from A/B feeds or retransmission requests contain packets
+// whose sequence range was already processed. They must not be dispatched a
+// second time, and they must not wind the expected sequence number back
+// (which made the next new packet look like a gap).
+// ---------------------------------------------------------------------------
+namespace {
+std::vector<uint8_t> dup_test_add(uint64_t ref) {
+    std::vector<uint8_t> m(36, 0);
+    m[0] = 'A';
+    m[2] = 1;                                   // locate = 1
+    for (int i = 0; i < 8; ++i) m[11 + i] = static_cast<uint8_t>(ref >> (8 * (7 - i)));
+    m[19] = 'B';
+    m[23] = 100;                                // shares = 100
+    memcpy(m.data() + 24, "AAPL    ", 8);
+    m[33] = 0x16; m[34] = 0xE3; m[35] = 0x60;   // price = 1500000
+    return m;
+}
+}  // namespace
+
+TEST(MoldUDP64Test, ReplaySkipsDuplicatePackets) {
+    std::vector<uint8_t> file;
+    auto add = [&](uint64_t seq, std::vector<std::vector<uint8_t>> msgs) {
+        auto pkt = build_packet("SESSION001", seq, msgs);
+        file.insert(file.end(), pkt.begin(), pkt.end());
+    };
+    add(1, {dup_test_add(1), dup_test_add(2)});   // seq 1-2
+    add(3, {dup_test_add(3), dup_test_add(4)});   // seq 3-4
+    add(1, {dup_test_add(1), dup_test_add(2)});   // retransmission of 1-2
+    add(4, {dup_test_add(4), dup_test_add(5)});   // overlaps: 4 old, 5 new
+    add(6, {dup_test_add(6)});                    // seq 6
+
+    std::string path = "/tmp/itch_dup_" + std::to_string(getpid()) + ".itch";
+    FILE* f = std::fopen(path.c_str(), "wb");
+    std::fwrite(file.data(), 1, file.size(), f);
+    std::fclose(f);
+
+    itch::replay::ReplayEngine engine;
+    std::vector<uint64_t> refs;
+    engine.on_add_order([&](const itch::ParsedAddOrder& m) { refs.push_back(m.order_ref_number); });
+    auto stats = engine.replay(path);
+    std::remove(path.c_str());
+
+    EXPECT_EQ(refs, (std::vector<uint64_t>{1, 2, 3, 4, 5, 6}));
+    EXPECT_EQ(stats.total_messages, 6u);
+    EXPECT_EQ(stats.gap_count, 0u);
 }
 
 // ---------------------------------------------------------------------------
