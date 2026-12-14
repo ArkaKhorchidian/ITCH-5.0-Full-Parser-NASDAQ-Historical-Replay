@@ -34,7 +34,7 @@ chmod +x scripts/download_itch.sh
 
 | Property | Value |
 |----------|-------|
-| Format | MoldUDP64 + ITCH 5.0 binary |
+| Format | ITCH 5.0 BinaryFILE (2-byte length + message, no MoldUDP64 headers) |
 | Compressed size | 5-12 GB per day |
 | Uncompressed size | 30-80 GB per day |
 | Messages per day | 200-400 million |

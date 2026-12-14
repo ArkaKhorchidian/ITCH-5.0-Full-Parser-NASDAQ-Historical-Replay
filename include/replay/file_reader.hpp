@@ -6,9 +6,11 @@
 //   1. Compressed .gz files (using zlib or popen/gunzip fallback)
 //   2. Uncompressed .itch files (plain binary)
 //
-// The file format is a sequence of MoldUDP64 packets written contiguously.
-// Each packet begins with a 20-byte MoldUDP64 header followed by
-// length-prefixed ITCH messages.
+// Two on-disk layouts are supported (see PacketReader::detect_format):
+//   * NASDAQ BinaryFILE — the format of the historical files published at
+//     emi.nasdaq.com: a plain sequence of [2-byte BE length][ITCH message].
+//   * MoldUDP64 — captured packets written contiguously, each a 20-byte
+//     MoldUDP64 header followed by length-prefixed ITCH messages.
 //
 // Usage:
 //   FileReader reader("20231103.NASDAQ_ITCH50.gz");
@@ -101,6 +103,19 @@ private:
 class PacketReader {
 public:
     explicit PacketReader(FileReader& reader, size_t buffer_size = 4 * 1024 * 1024);
+
+    enum class Format { MoldUDP64, BinaryFile };
+
+    // Peek at the start of the stream (without consuming it) to decide its
+    // framing. A BinaryFILE starts with a length prefix that equals the
+    // spec length of the message type that follows it (normally 00 0C 'S');
+    // a MoldUDP64 stream starts with a 10-byte ASCII session id, whose first
+    // two bytes are never a valid ITCH message length.
+    Format detect_format();
+
+    // BinaryFILE: call callback for every length-prefixed message.
+    // Returns the number of messages delivered.
+    uint64_t read_messages(std::function<void(const uint8_t*, uint16_t)> callback);
 
     // Read and process all packets, calling callback for each complete packet.
     // Returns total number of MoldUDP64 packets processed.

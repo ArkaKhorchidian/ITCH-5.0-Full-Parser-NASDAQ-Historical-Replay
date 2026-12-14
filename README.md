@@ -85,8 +85,8 @@ ITCH .gz file
 FileReader (zlib decompression, buffered I/O)
     │
     ▼
-PacketReader (MoldUDP64 framing: 20-byte header + length-prefixed messages)
-    │ Detects sequence gaps
+PacketReader (auto-detects NASDAQ BinaryFILE or MoldUDP64 framing)
+    │ Detects sequence gaps (MoldUDP64 input)
     ▼
 Parser (byte-order conversion, field extraction, handler dispatch)
     │
@@ -106,7 +106,7 @@ Parser (byte-order conversion, field extraction, handler dispatch)
 ## Protocol Notes
 
 ### MoldUDP64 Transport Framing
-ITCH messages are carried over UDP in MoldUDP64 packets. For historical replay, packets are written sequentially to disk with the same framing:
+ITCH messages are carried over UDP in MoldUDP64 packets. The historical files NASDAQ publishes use the simpler BinaryFILE layout instead: each message is preceded only by its 2-byte big-endian length, with no packet headers. The replay engine detects which layout a file uses; captured MoldUDP64 packets written back-to-back look like this:
 
 ```
 ┌─────────────────────────────┐

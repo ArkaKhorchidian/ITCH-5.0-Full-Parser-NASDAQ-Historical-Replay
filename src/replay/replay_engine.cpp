@@ -3,7 +3,7 @@
 //
 // Pipeline:
 //   FileReader (I/O + decompression)
-//     → PacketReader (MoldUDP64 framing)
+//     → PacketReader (NASDAQ BinaryFILE or MoldUDP64 framing, auto-detected)
 //       → Parser (message dispatch + byte-order conversion)
 //         → User callbacks (book building, analytics, etc.)
 //
@@ -191,9 +191,18 @@ ReplayStats ReplayEngine::replay(const std::string& file_path) {
 
     auto t_start = std::chrono::steady_clock::now();
 
-    pkt_reader.read_all([this, &stats](const uint8_t* data, size_t len) {
-        process_packet(data, len, stats);
-    });
+    if (pkt_reader.detect_format() == PacketReader::Format::BinaryFile) {
+        // NASDAQ historical file: length-prefixed messages, no MoldUDP64
+        // packet headers (and therefore no sequence numbers to gap-check).
+        pkt_reader.read_messages([this, &stats](const uint8_t* msg, uint16_t len) {
+            parser_.parse_message(msg, len);
+            ++stats.total_messages;
+        });
+    } else {
+        pkt_reader.read_all([this, &stats](const uint8_t* data, size_t len) {
+            process_packet(data, len, stats);
+        });
+    }
 
     auto t_end = std::chrono::steady_clock::now();
 
