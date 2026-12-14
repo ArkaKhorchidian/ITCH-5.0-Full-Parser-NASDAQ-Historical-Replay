@@ -75,7 +75,10 @@ int main(int argc, char* argv[]) {
     });
 
     auto locate_ok = [&](uint16_t loc) -> bool {
-        return target_locate == 0 || loc == target_locate;
+        // Only the requested symbol's messages. Until its Stock Directory
+        // message has been seen (or if it never appears) nothing matches;
+        // accepting everything mixed every stock into one book.
+        return target_locate != 0 && loc == target_locate;
     };
 
     engine.on_add_order([&](const ParsedAddOrder& msg) {
@@ -158,6 +161,12 @@ int main(int argc, char* argv[]) {
         engine.replay(itch_file);
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";
+        return 1;
+    }
+
+    if (target_locate == 0) {
+        std::cerr << "Error: symbol " << symbol
+                  << " not found in the file's Stock Directory messages\n";
         return 1;
     }
 
