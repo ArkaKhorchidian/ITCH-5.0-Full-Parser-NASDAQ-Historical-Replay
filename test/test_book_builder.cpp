@@ -391,3 +391,26 @@ int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }
+
+// ---------------------------------------------------------------------------
+// Test: Trade side is the aggressor, not the resting order
+//
+// An Order Executed message reports a fill of a *resting* order. When a
+// resting bid is hit, the trade was sell-initiated; TradeRecord::side is
+// documented as the aggressor side, so it must be 'S' (and 'B' when a
+// resting offer is lifted).
+// ---------------------------------------------------------------------------
+TEST(BookBuilderTest, TradeSideIsAggressor) {
+    BookBuilder book("AAPL");
+    book.on_add_order(make_add(1, 'B', 500, 1500000));
+    book.on_add_order(make_add(2, 'S', 500, 1500100));
+
+    book.on_order_executed(make_exec(1, 100, 1001));   // seller hits the bid
+    book.on_order_executed(make_exec(2, 100, 1002));   // buyer lifts the offer
+
+    ASSERT_EQ(book.trades().size(), 2u);
+    EXPECT_EQ(book.trades()[0].side, 'S');
+    EXPECT_EQ(book.trades()[1].side, 'B');
+    EXPECT_EQ(aggressor_side('B'), 'S');
+    EXPECT_EQ(aggressor_side('S'), 'B');
+}

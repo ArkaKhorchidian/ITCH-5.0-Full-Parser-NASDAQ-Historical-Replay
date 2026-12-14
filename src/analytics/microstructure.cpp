@@ -202,9 +202,9 @@ void MicrostructurePipeline::install(Parser& parser, book::BookBuilder& book) {
             return;
         }
 
-        // Look up the order to determine side
+        // Look up the resting order; the trade initiator is the other side
         const auto* order = book.find_order(msg.order_ref_number);
-        char side = order ? order->side : 'B';
+        char side = order ? aggressor_side(order->side) : 'B';
         int64_t signed_vol = (side == 'B')
             ? static_cast<int64_t>(msg.executed_shares)
             : -static_cast<int64_t>(msg.executed_shares);

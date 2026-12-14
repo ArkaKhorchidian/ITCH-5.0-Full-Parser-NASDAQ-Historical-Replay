@@ -74,6 +74,13 @@ enum class Side : char {
 inline constexpr bool is_buy(char c)  noexcept { return c == 'B'; }
 inline constexpr bool is_sell(char c) noexcept { return c == 'S'; }
 
+// Order Executed / Executed-with-Price messages report fills of a *resting*
+// order. The side that initiated the trade is the opposite one: hitting a
+// resting bid is a sell, lifting a resting offer is a buy.
+inline constexpr char aggressor_side(char resting_side) noexcept {
+    return resting_side == 'B' ? 'S' : 'B';
+}
+
 // ---------------------------------------------------------------------------
 // System event codes — Section 4.1
 // ---------------------------------------------------------------------------

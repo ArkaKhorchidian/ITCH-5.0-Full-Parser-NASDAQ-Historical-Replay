@@ -170,7 +170,7 @@ int main(int argc, char* argv[]) {
 
         int64_t mid_before = book.mid_price_x2();
         const auto* order  = book.find_order(msg.order_ref_number);
-        char side = order ? order->side : '?';
+        char side = order ? aggressor_side(order->side) : '?';  // resting side -> initiator
         int64_t px = order ? order->price : 0;
 
         book.on_order_executed(msg);
@@ -211,7 +211,7 @@ int main(int argc, char* argv[]) {
         }
 
         const auto* order = book.find_order(msg.order_ref_number);
-        char side = order ? order->side : '?';
+        char side = order ? aggressor_side(order->side) : '?';  // resting side -> initiator
         int64_t mid_before = book.mid_price_x2();
 
         book.on_order_executed_with_price(msg);
