@@ -196,7 +196,7 @@ bool BookBuilder::on_order_executed(const ParsedOrderExecuted& msg) {
     int64_t price = order.price;
 
     record_trade(msg.timestamp_ns, msg.match_number,
-                 msg.order_ref_number, side, price, msg.executed_shares);
+                 msg.order_ref_number, aggressor_side(side), price, msg.executed_shares);
 
     if (msg.executed_shares >= order.shares) {
         // Fully executed: remove from book
@@ -251,7 +251,7 @@ bool BookBuilder::on_order_executed_with_price(const ParsedOrderExecutedWithPric
     int64_t exec_price = static_cast<int64_t>(msg.execution_price);
 
     record_trade(msg.timestamp_ns, msg.match_number,
-                 msg.order_ref_number, side, exec_price, msg.executed_shares);
+                 msg.order_ref_number, aggressor_side(side), exec_price, msg.executed_shares);
 
     if (msg.executed_shares >= order.shares) {
         remove_from_level(order);

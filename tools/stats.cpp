@@ -95,7 +95,7 @@ int main(int argc, char* argv[]) {
 
         int64_t mid_before = book.mid_price_x2();
         const auto* order  = book.find_order(msg.order_ref_number);
-        char    side       = order ? order->side : 'B';
+        char    side       = order ? aggressor_side(order->side) : 'B';
         int64_t px         = order ? order->price : 0;
         int64_t svol       = (side == 'B') ? (int64_t)msg.executed_shares
                                            : -(int64_t)msg.executed_shares;
@@ -126,7 +126,7 @@ int main(int argc, char* argv[]) {
         if (!locate_ok(msg.stock_locate)) return;
         int64_t mid_before = book.mid_price_x2();
         const auto* order = book.find_order(msg.order_ref_number);
-        char side = order ? order->side : 'B';
+        char side = order ? aggressor_side(order->side) : 'B';
         book.on_order_executed_with_price(msg);
         order_flow.on_order_executed_with_price(msg);
         if (mid_before > 0) {
